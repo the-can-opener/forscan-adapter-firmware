@@ -1,0 +1,105 @@
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.1
+          target: esp32c5
+          command: idf.py build && idf.py merge-bin -o build/merged-binary.bin -f raw
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: forscan-adapter-firmware
+          if-no-files-found: error
+          path: |
+            build/merged-binary.bin
+            build/forscan_adapter_firmware.bin
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/flasher_args.json
+
+      # raw.githubusercontent.com sends CORS headers, which the browser
+      # flasher needs. This updates only the web-flash branch.
+      - name: Publish browser flash files
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s build/merged-binary.bin
+          dest="${RUNNER_TEMP}/web-flash"
+          mkdir -p "$dest"
+          cp build/merged-binary.bin "$dest/merged-binary.bin"
+          cat > "$dest/flash.toml" << 'EOF'
+          esp_toml_version = 1.0
+          multipart = true
+          chip = "esp32c5"
+          supported_apps = ["FORScan-adapter"]
+
+          [FORScan-adapter]
+          readme.text = "https://raw.githubusercontent.com/the-can-opener/forscan-adapter-firmware/main/README.md"
+          image.esp32c5.parts = ["https://raw.githubusercontent.com/the-can-opener/forscan-adapter-firmware/web-flash/merged-binary.bin"]
+          image.esp32c5.addresses = ["0x0"]
+          EOF
+          git -C "$dest" init -b web-flash
+          git -C "$dest" add merged-binary.bin flash.toml
+          git -C "$dest" \
+            -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Publish merged firmware for browser flashing"
+          git -C "$dest" \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: bearer ${GITHUB_TOKEN}" \
+            push --force \
+            "https://github.com/${GITHUB_REPOSITORY}.git" \
+            HEAD:web-flash
+
+      - name: Flash link
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          {
+            echo "### Browser install"
+            echo
+            echo "https://espressif.github.io/esp-launchpad/minimal-launchpad/?flashConfigURL=https://raw.githubusercontent.com/the-can-opener/forscan-adapter-firmware/web-flash/flash.toml"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          files=(
+            build/merged-binary.bin
+            build/forscan_adapter_firmware.bin
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/flasher_args.json
+          )
+          notes="Browser installs track the latest main build. This release pins that image and the separate flash files."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --title "$tag" --notes "$notes"
+          fi

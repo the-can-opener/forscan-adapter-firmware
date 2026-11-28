@@ -27,6 +27,14 @@ USB is the ESP32-C5 Serial/JTAG CDC port, not an FTDI bridge. In FORScan
 choose connection type **COM** (or **Auto**), 115200 baud, and enable
 auto-increase. Do not select FTDI.
 
+## Install
+
+Plug the adapter into a computer with USB-C and open the installer in Chrome, Edge, or Firefox:
+
+https://espressif.github.io/esp-launchpad/minimal-launchpad/?flashConfigURL=https://raw.githubusercontent.com/the-can-opener/forscan-adapter-firmware/web-flash/flash.toml
+
+Choose the USB serial port when the browser asks. That page installs the latest build from `main`. The link starts working after the Firmware workflow has published once. iPhone and iPad cannot install firmware from the browser.
+
 ## Build and flash
 
 The project targets ESP-IDF v6.0.1 and the ESP32-C5.
