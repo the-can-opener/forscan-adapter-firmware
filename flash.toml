@@ -1,0 +1,9 @@
+esp_toml_version = 1.0
+multipart = true
+chip = "esp32c5"
+supported_apps = ["FORScan-adapter"]
+
+[FORScan-adapter]
+readme.text = "https://raw.githubusercontent.com/the-can-opener/forscan-adapter-firmware/main/README.md"
+image.esp32c5.parts = ["https://raw.githubusercontent.com/the-can-opener/forscan-adapter-firmware/web-flash/merged-binary.bin"]
+image.esp32c5.addresses = ["0x0"]
