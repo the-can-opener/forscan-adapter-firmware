@@ -1,0 +1,50 @@
+menu "FORScan OBDLink EX adapter"
+
+config FORSCAN_WIFI_ENABLED
+    bool "Enable Wi-Fi diagnostic access"
+    default n
+    help
+        Allows a TCP client on the adapter's WPA2 access point to take
+        control from USB. Set a private passphrase before enabling.
+
+if FORSCAN_WIFI_ENABLED
+
+config FORSCAN_WIFI_SSID_PREFIX
+    string "SoftAP SSID prefix"
+    default "FORScan-EX"
+    help
+        The access point name is this prefix plus a dash and the last two
+        bytes of the MAC address, for example FORScan-EX-A1B2.
+
+config FORSCAN_WIFI_PASSWORD
+    string "SoftAP WPA2 passphrase"
+    default ""
+    help
+        Set an 8 to 63 byte passphrase. With an invalid passphrase the
+        access point will not start; USB remains available.
+
+config FORSCAN_WIFI_IP
+    string "SoftAP IPv4 address"
+    default "192.168.0.10"
+    help
+        Address FORScan uses as the WiFi adapter host. The DHCP server on
+        the softAP hands out the rest of this /24.
+
+config FORSCAN_WIFI_PORT
+    int "WiFi ELM TCP port"
+    range 1 65535
+    default 35000
+    help
+        FORScan WiFi connection port. 35000 matches common ELM327 WiFi adapters.
+
+endif
+
+config FORSCAN_VOLTAGE_MV
+    int "Nominal vehicle voltage reported by ATRV (millivolts)"
+    range 0 65000
+    default 12600
+    help
+        CANOpener SE has no battery-sense ADC. ATRV and STVR report this value
+        until the host changes it with STVCAL.
+
+endmenu
