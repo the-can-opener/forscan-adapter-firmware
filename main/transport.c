@@ -24,12 +24,13 @@ static SemaphoreHandle_t s_lock, s_ready;
 static StreamBufferHandle_t s_rx;
 static uint64_t s_generation = 1, s_bound;
 static int s_sock = -1;
-static bool s_overflow, s_discard, s_usb_connected;
+static bool s_overflow, s_discard, s_usb_connected, s_saw_cr;
 
 static void invalidate_locked(bool overflow) {
   ++s_generation;
   s_overflow = overflow;
   s_discard = overflow;
+  s_saw_cr = false;
   xStreamBufferReset(s_rx);
   xSemaphoreGive(s_ready);
 }
@@ -47,9 +48,32 @@ static void ingest_locked(const uint8_t *data, size_t len) {
     data += skip;
     len -= skip;
     s_discard = false;
+    s_saw_cr = true;
   }
-  if (len != 0) {
-    xStreamBufferSend(s_rx, data, len, 0);
+  // Drop LF right after CR so CRLF line endings do not stay queued and
+  // immediately interrupt the command that CR just started.
+  uint8_t filtered[256];
+  size_t out = 0;
+  bool queued = false;
+  for (size_t i = 0; i < len; i++) {
+    uint8_t b = data[i];
+    if (s_saw_cr && b == '\n') {
+      s_saw_cr = false;
+      continue;
+    }
+    s_saw_cr = (b == '\r');
+    filtered[out++] = b;
+    if (out == sizeof(filtered)) {
+      xStreamBufferSend(s_rx, filtered, out, 0);
+      out = 0;
+      queued = true;
+    }
+  }
+  if (out != 0) {
+    xStreamBufferSend(s_rx, filtered, out, 0);
+    queued = true;
+  }
+  if (queued) {
     xSemaphoreGive(s_ready);
   }
 }

@@ -93,6 +93,60 @@ static int append_id(int pos, uint32_t id, bool extended, bool *spaced) {
   return append_text(pos, tmp);
 }
 
+// ATH1 keeps the PCI byte (and CAN padding) that CAF1 otherwise removes.
+static bool header_shows_wire(const can_rx_frame_t *frame) {
+  const stn_state_t *state = stn_state();
+  int pci_at = 0;
+  uint8_t pci;
+  uint8_t type;
+  if (frame->rtr || frame->len == 0) {
+    return false;
+  }
+  if (state->has_ext_addr) {
+    if (frame->len < 2 || frame->data[0] != state->ext_addr) {
+      return false;
+    }
+    pci_at = 1;
+  }
+  if (frame->len <= pci_at) {
+    return false;
+  }
+  pci = frame->data[pci_at];
+  type = pci >> 4;
+  if (type > 2) {
+    return false;
+  }
+  if (type == 0) {
+    uint8_t slen = pci & 0x0F;
+    if (slen >= 3 && frame->len > pci_at + 3 &&
+        frame->data[pci_at + 1] == 0x7F && frame->data[pci_at + 3] == 0x78) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void emit_frame_line(uint32_t id, bool extended, const uint8_t *data,
+                            uint8_t len) {
+  const stn_state_t *state = stn_state();
+  bool spaced = false;
+  int pos = append_id(0, id, extended, &spaced);
+  if (state->headers && state->can_display_dlc) {
+    char dlc[2] = {(char)('0' + (len <= 8 ? len : 8)), '\0'};
+    if (spaced && state->spaces) {
+      pos = append_text(pos, " ");
+    }
+    spaced = true;
+    pos = append_text(pos, dlc);
+  }
+  for (uint8_t b = 0; b < len; b++) {
+    pos = append_byte(pos, data[b], &spaced);
+  }
+  s_line[pos < STN_LINE_MAX ? pos : STN_LINE_MAX - 1] = '\0';
+  transport_write_str(s_line);
+  cr();
+}
+
 static bool host_interrupted(void) { return transport_rx_pending(); }
 
 static can_channel_t active_channel(void) {
@@ -109,6 +163,7 @@ static void note_link(void) {
 }
 
 static bool parse_header(const char *text, uint32_t *id, bool *extended) {
+  const stn_state_t *state = stn_state();
   int digits = 0;
   uint32_t value = 0;
   while (stn_hex_nibble(text[digits]) >= 0) {
@@ -120,9 +175,12 @@ static bool parse_header(const char *text, uint32_t *id, bool *extended) {
   if (!stn_parse_hex_u32(text, digits, &value)) {
     return false;
   }
-  if (digits == 8 || (digits == 6 && value > 0x7FF)) {
+  if (digits == 8) {
     *extended = true;
     *id = value & 0x1FFFFFFFUL;
+  } else if (digits == 6 && (state->extended_id || value > 0x7FF)) {
+    *extended = true;
+    *id = (((uint32_t)(state->can_priority & 0x1F)) << 24) | value;
   } else {
     *extended = false;
     *id = value & 0x7FFUL;
@@ -185,7 +243,18 @@ static void emit_result(void) {
     finish("UNABLE TO CONNECT");
     return;
   }
-  if (assembled && s_result.msg_count > 0) {
+  if (state->headers && state->kind == STN_KIND_ISOTP &&
+      state->can_auto_format && !state->seg_rx && s_result.raw_count > 0) {
+    for (int i = 0; i < s_result.raw_count; i++) {
+      const can_rx_frame_t *frame = &s_result.raws[i];
+      if (!header_shows_wire(frame)) {
+        continue;
+      }
+      emit_frame_line(frame->id, frame->ide != 0, frame->data, frame->len);
+      lines++;
+    }
+  }
+  if (lines == 0 && assembled && s_result.msg_count > 0) {
     for (int i = 0; i < s_result.msg_count; i++) {
       bool spaced = false;
       int pos = append_id(0, s_result.msgs[i].id, s_result.msgs[i].extended,
@@ -200,15 +269,8 @@ static void emit_result(void) {
     }
   } else if (s_result.raw_count > 0 && !assembled) {
     for (int i = 0; i < s_result.raw_count; i++) {
-      bool spaced = false;
-      int pos = append_id(0, s_result.raws[i].id, s_result.raws[i].ide != 0,
-                          &spaced);
-      for (uint8_t b = 0; b < s_result.raws[i].len; b++) {
-        pos = append_byte(pos, s_result.raws[i].data[b], &spaced);
-      }
-      s_line[pos < STN_LINE_MAX ? pos : STN_LINE_MAX - 1] = '\0';
-      transport_write_str(s_line);
-      cr();
+      emit_frame_line(s_result.raws[i].id, s_result.raws[i].ide != 0,
+                      s_result.raws[i].data, s_result.raws[i].len);
       lines++;
     }
   }
@@ -230,8 +292,16 @@ static void fill_opts(isotp_opts_t *opts, uint32_t timeout_ms, int responses) {
   if (opts->timeout_ms == 0) {
     opts->timeout_ms = 200;
   }
-  opts->max_responses =
-      responses >= 0 ? responses : (int)state->expected_responses;
+  if (responses == 0) {
+    opts->no_wait = true;
+    opts->max_responses = 0;
+  } else if (responses > 0) {
+    opts->no_wait = false;
+    opts->max_responses = responses;
+  } else {
+    opts->no_wait = !state->responses_on;
+    opts->max_responses = (int)state->expected_responses;
+  }
   if (state->caf_format != 0 || state->has_ext_addr) {
     opts->has_ext_addr = true;
     opts->ext_addr = state->ext_addr;
@@ -243,14 +313,23 @@ static void exchange(const uint8_t *payload, uint16_t len, isotp_opts_t opts) {
   if (s_result.status != ISOTP_BUS_ERROR) {
     note_link();
   }
+  if (opts.no_wait && s_result.status == ISOTP_OK) {
+    status_led_activity();
+    finish_ok();
+    return;
+  }
   emit_result();
 }
 
-static void search_exchange(const uint8_t *payload, uint16_t len) {
+static void search_exchange(const uint8_t *payload, uint16_t len,
+                            int responses) {
   stn_state_t *state = stn_state();
   bool header_user = state->header_user;
+  bool keep_auto = state->elm_auto;
   uint32_t saved_header = state->header_id;
   bool saved_ext = state->extended_id;
+  transport_write_str("SEARCHING...");
+  cr();
   for (size_t i = 0; i < sizeof(SEARCH_ORDER); i++) {
     isotp_opts_t opts;
     state->header_user = header_user;
@@ -259,14 +338,16 @@ static void search_exchange(const uint8_t *payload, uint16_t len) {
       state->extended_id = saved_ext;
     }
     if (!stn_state_apply_st_protocol(SEARCH_ORDER[i])) {
+      state->elm_auto = keep_auto;
       continue;
     }
+    state->elm_auto = keep_auto;
     if (header_user) {
       state->header_user = true;
       state->header_id = saved_header;
       state->extended_id = saved_ext;
     }
-    fill_opts(&opts, 0, -1);
+    fill_opts(&opts, 0, responses);
     if (transport_session_changed()) return;
     isotp_exchange(payload, len, &opts, &s_result, host_interrupted);
     if (transport_session_changed()) return;
@@ -282,14 +363,16 @@ static void search_exchange(const uint8_t *payload, uint16_t len) {
     }
   }
   state->auto_protocol = true;
+  state->elm_auto = keep_auto;
   state->st_protocol = 0;
   state->elm_protocol = 0;
   state->header_user = header_user;
   finish("UNABLE TO CONNECT");
 }
 
-static void handle_payload(const uint8_t *payload, uint16_t len,
-                           const isotp_opts_t *override_opts) {
+static void handle_payload_resp(const uint8_t *payload, uint16_t len,
+                                const isotp_opts_t *override_opts,
+                                int responses) {
   stn_state_t *state = stn_state();
   isotp_opts_t opts;
   if (len > STN_MAX_PAYLOAD) {
@@ -299,10 +382,38 @@ static void handle_payload(const uint8_t *payload, uint16_t len,
   if (override_opts != NULL) {
     opts = *override_opts;
   } else {
-    fill_opts(&opts, 0, -1);
+    fill_opts(&opts, 0, responses);
   }
   if (state->auto_protocol && override_opts == NULL) {
-    search_exchange(payload, len);
+    search_exchange(payload, len, responses);
+    return;
+  }
+  if (state->auto_fallback && override_opts == NULL) {
+    if (state->kind != STN_KIND_LEGACY && state->bus != STN_BUS_NONE) {
+      if (transport_session_changed()) return;
+      isotp_exchange(payload, len, &opts, &s_result, host_interrupted);
+      if (transport_session_changed()) return;
+      if (s_result.status == ISOTP_STOPPED) {
+        emit_result();
+        return;
+      }
+      if (opts.no_wait && s_result.status == ISOTP_OK) {
+        state->auto_fallback = false;
+        note_link();
+        status_led_activity();
+        finish_ok();
+        return;
+      }
+      if (s_result.msg_count > 0 ||
+          (s_result.raw_count > 0 && s_result.status == ISOTP_OK)) {
+        state->auto_fallback = false;
+        note_link();
+        emit_result();
+        return;
+      }
+    }
+    state->auto_fallback = false;
+    search_exchange(payload, len, responses);
     return;
   }
   if (state->kind == STN_KIND_LEGACY || state->bus == STN_BUS_NONE) {
@@ -310,6 +421,11 @@ static void handle_payload(const uint8_t *payload, uint16_t len,
     return;
   }
   exchange(payload, len, opts);
+}
+
+static void handle_payload(const uint8_t *payload, uint16_t len,
+                           const isotp_opts_t *override_opts) {
+  handle_payload_resp(payload, len, override_opts, -1);
 }
 
 static int parse_decimal(const char *text, int *out) {
@@ -767,15 +883,26 @@ static void dispatch(const char *raw) {
     return;
   }
   if (strcmp(cmd, "ATDP") == 0) {
-    finish(stn_state_protocol_name());
+    const char *name = stn_state_protocol_name();
+    char text[80];
+    if (state->elm_auto && state->st_protocol != 0) {
+      snprintf(text, sizeof(text), "AUTO, %s", name);
+      finish(text);
+    } else {
+      finish(name);
+    }
     return;
   }
   if (strcmp(cmd, "ATDPN") == 0) {
-    char digit[2] = {state->elm_protocol < 10
-                         ? (char)('0' + state->elm_protocol)
-                         : (char)('A' + state->elm_protocol - 10),
-                     '\0'};
-    finish(digit);
+    char digit = state->elm_protocol < 10
+                     ? (char)('0' + state->elm_protocol)
+                     : (char)('A' + state->elm_protocol - 10);
+    char text[3] = {digit, '\0', '\0'};
+    if (state->elm_auto && state->elm_protocol != 0) {
+      text[0] = 'A';
+      text[1] = digit;
+    }
+    finish(text);
     return;
   }
   if (strcmp(cmd, "ATBD") == 0) {
@@ -794,6 +921,7 @@ static void dispatch(const char *raw) {
       (strcmp(cmd, "ATL0") == 0 || strcmp(cmd, "ATL1") == 0) ||
       (strcmp(cmd, "ATS0") == 0 || strcmp(cmd, "ATS1") == 0) ||
       (strcmp(cmd, "ATH0") == 0 || strcmp(cmd, "ATH1") == 0) ||
+      (strcmp(cmd, "ATD0") == 0 || strcmp(cmd, "ATD1") == 0) ||
       (strcmp(cmd, "ATCAF0") == 0 || strcmp(cmd, "ATCAF1") == 0) ||
       (strcmp(cmd, "ATCFC0") == 0 || strcmp(cmd, "ATCFC1") == 0) ||
       (strcmp(cmd, "ATV0") == 0 || strcmp(cmd, "ATV1") == 0)) {
@@ -806,6 +934,8 @@ static void dispatch(const char *raw) {
       state->spaces = on;
     } else if (strncmp(cmd, "ATH", 3) == 0) {
       state->headers = on;
+    } else if (strncmp(cmd, "ATD", 3) == 0) {
+      state->can_display_dlc = on;
     } else if (strncmp(cmd, "ATCAF", 5) == 0) {
       state->can_auto_format = on;
     } else if (strncmp(cmd, "ATCFC", 5) == 0) {
@@ -822,17 +952,17 @@ static void dispatch(const char *raw) {
     finish_ok();
     return;
   }
-  if (strncmp(cmd, "ATR", 3) == 0 && cmd[3] != '\0') {
-    int count = 0;
-    if (parse_decimal(cmd + 3, &count) <= 0 || count < 0 || count > 255) {
-      finish_q();
-      return;
-    }
-    state->expected_responses = (uint8_t)count;
+  if (strcmp(cmd, "ATM0") == 0 || strcmp(cmd, "ATM1") == 0) {
+    finish_ok();
+    return;
+  }
+  if (strcmp(cmd, "ATR0") == 0 || strcmp(cmd, "ATR1") == 0) {
+    state->responses_on = cmd[3] == '1';
     finish_ok();
     return;
   }
   if (strcmp(cmd, "ATR") == 0) {
+    state->responses_on = true;
     state->expected_responses = 0;
     finish_ok();
     return;
@@ -844,10 +974,7 @@ static void dispatch(const char *raw) {
       finish_q();
       return;
     }
-    state->timeout_ms = ticks * 4U;
-    if (state->timeout_ms == 0) {
-      state->timeout_ms = 4;
-    }
+    state->timeout_ms = ticks == 0 ? 200U : ticks * 4U;
     finish_ok();
     return;
   }
@@ -865,11 +992,23 @@ static void dispatch(const char *raw) {
     return;
   }
   if (strncmp(cmd, "ATSP", 4) == 0 || strncmp(cmd, "ATTP", 4) == 0) {
+    const char *arg = cmd + 4;
+    bool with_auto = false;
     uint8_t protocol = 0;
-    if (strlen(cmd) != 5 || !elm_protocol_char(cmd[4], &protocol) ||
+    if (strcmp(arg, "00") == 0) {
+      arg = "0";
+    } else if (arg[0] == 'A' && arg[1] != '\0' && arg[2] == '\0') {
+      with_auto = true;
+      arg++;
+    }
+    if (strlen(arg) != 1 || !elm_protocol_char(arg[0], &protocol) ||
         !stn_state_apply_elm_protocol(protocol)) {
       finish_q();
       return;
+    }
+    if (with_auto && protocol != 0) {
+      state->elm_auto = true;
+      state->auto_fallback = true;
     }
     finish_ok();
     return;
@@ -916,6 +1055,54 @@ static void dispatch(const char *raw) {
     return;
   }
   if (strncmp(cmd, "ATCP", 4) == 0) {
+    uint32_t value = 0;
+    size_t n = strlen(cmd + 4);
+    if (n == 0 || n > 2 || !stn_parse_hex_u32(cmd + 4, (int)n, &value)) {
+      finish_q();
+      return;
+    }
+    state->can_priority = (uint8_t)(value & 0x1F);
+    finish_ok();
+    return;
+  }
+  if (strncmp(cmd, "ATFCSH", 6) == 0) {
+    uint32_t id = 0;
+    bool extended = false;
+    if (!parse_header(cmd + 6, &id, &extended)) {
+      finish_q();
+      return;
+    }
+    state->fc_header_id = id;
+    state->fc_header_ext = extended;
+    state->fc_header_set = true;
+    finish_ok();
+    return;
+  }
+  if (strncmp(cmd, "ATFCSD", 6) == 0) {
+    size_t n = strlen(cmd + 6);
+    if (n < 2 || n > 10 || (n % 2) != 0 || !all_hex(cmd + 6)) {
+      finish_q();
+      return;
+    }
+    int parsed = stn_parse_hex_payload(cmd + 6, state->fc_data,
+                                       (int)sizeof(state->fc_data));
+    if (parsed <= 0) {
+      finish_q();
+      return;
+    }
+    state->fc_data_len = (uint8_t)parsed;
+    finish_ok();
+    return;
+  }
+  if (strncmp(cmd, "ATFCSM", 6) == 0 && cmd[6] >= '0' && cmd[6] <= '2' &&
+      cmd[7] == '\0') {
+    uint8_t mode = (uint8_t)(cmd[6] - '0');
+    if ((mode == 1 && (!state->fc_header_set || state->fc_data_len == 0)) ||
+        (mode == 2 && state->fc_data_len == 0)) {
+      finish_q();
+      return;
+    }
+    state->fc_mode = mode;
     finish_ok();
     return;
   }
@@ -1014,8 +1201,10 @@ static void dispatch(const char *raw) {
     return;
   }
   if (strcmp(cmd, "ATBI") == 0 || strcmp(cmd, "ATFE") == 0 ||
-      strcmp(cmd, "ATFI") == 0 || strcmp(cmd, "ATIGN") == 0 ||
-      strncmp(cmd, "ATIB", 4) == 0 || strncmp(cmd, "ATKW", 4) == 0 ||
+      strcmp(cmd, "ATFI") == 0 || strcmp(cmd, "ATSI") == 0 ||
+      strcmp(cmd, "ATIGN") == 0 || strncmp(cmd, "ATIB", 4) == 0 ||
+      strncmp(cmd, "ATIIA", 5) == 0 || strncmp(cmd, "ATKW", 4) == 0 ||
+      strncmp(cmd, "ATSW", 4) == 0 || strncmp(cmd, "ATWM", 4) == 0 ||
       strncmp(cmd, "ATJE", 4) == 0 || strncmp(cmd, "ATJS", 4) == 0 ||
       strncmp(cmd, "ATJTM", 5) == 0 || strcmp(cmd, "ATNL") == 0 ||
       strcmp(cmd, "ATSS") == 0 || strcmp(cmd, "ATLP") == 0) {
@@ -1395,12 +1584,18 @@ static void dispatch(const char *raw) {
 
   if (all_hex(cmd)) {
     uint8_t payload[STN_MAX_PAYLOAD];
+    size_t hex_len = strlen(cmd);
+    int responses = -1;
+    if (hex_len >= 3 && (hex_len % 2) == 1) {
+      responses = stn_hex_nibble(cmd[hex_len - 1]);
+      cmd[hex_len - 1] = '\0';
+    }
     int n = stn_parse_hex_payload(cmd, payload, STN_MAX_PAYLOAD);
     if (n < 0) {
       finish("OUT OF MEMORY");
       return;
     }
-    handle_payload(payload, (uint16_t)n, NULL);
+    handle_payload_resp(payload, (uint16_t)n, NULL, responses);
     return;
   }
   finish_q();

@@ -36,6 +36,8 @@ typedef struct {
   bool linefeed;
   bool spaces;
   bool headers;
+  bool can_display_dlc;
+  bool responses_on;
   uint8_t adaptive_mode;
   uint8_t expected_responses;
   bool long_messages;
@@ -48,6 +50,8 @@ typedef struct {
   bool protocol_open;
   bool monitoring;
   bool auto_protocol;
+  bool auto_fallback;
+  bool elm_auto;
   uint8_t elm_protocol;
   uint8_t st_protocol;
   stn_bus_t bus;
@@ -56,6 +60,13 @@ typedef struct {
   bool extended_id;
   uint32_t header_id;
   bool header_user;
+  uint8_t can_priority;
+  uint8_t fc_mode;
+  bool fc_header_set;
+  bool fc_header_ext;
+  uint32_t fc_header_id;
+  uint8_t fc_data[5];
+  uint8_t fc_data_len;
   uint32_t timeout_ms;
   uint32_t tx_timeout_ms;
   uint32_t fc_timeout_ms;

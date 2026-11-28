@@ -75,6 +75,7 @@ static void apply_def(const proto_def_t *def) {
   s_state.st_protocol = def->number;
   s_state.elm_protocol = def->elm;
   s_state.auto_protocol = false;
+  s_state.auto_fallback = false;
   s_state.bus = def->bus;
   s_state.kind = def->kind;
   s_state.bitrate = def->bitrate;
@@ -136,15 +137,18 @@ void stn_state_reset_runtime(void) {
 
   s_state.echo = true;
   s_state.spaces = true;
+  s_state.responses_on = true;
   s_state.can_auto_format = true;
   s_state.can_flow_control = true;
   s_state.adaptive_mode = 1;
   s_state.auto_protocol = true;
+  s_state.elm_auto = true;
   s_state.elm_protocol = 0;
   s_state.bus = STN_BUS_HS;
   s_state.kind = STN_KIND_ISOTP;
   s_state.bitrate = 500000;
   s_state.header_id = 0x7DF;
+  s_state.can_priority = 0x18;
   s_state.timeout_ms = 200;
   s_state.tx_timeout_ms = 100;
   s_state.fc_timeout_ms = 75;
@@ -170,6 +174,7 @@ bool stn_state_apply_st_protocol(uint8_t protocol) {
     return false;
   }
   apply_def(def);
+  s_state.elm_auto = false;
   return true;
 }
 
@@ -178,6 +183,8 @@ bool stn_state_apply_elm_protocol(uint8_t protocol) {
   switch (protocol) {
   case 0:
     s_state.auto_protocol = true;
+    s_state.auto_fallback = false;
+    s_state.elm_auto = true;
     s_state.elm_protocol = 0;
     s_state.st_protocol = 0;
     s_state.protocol_open = false;
@@ -210,7 +217,9 @@ bool stn_state_apply_elm_protocol(uint8_t protocol) {
   case 0x0C:
     s_state.st_protocol = 0;
     s_state.elm_protocol = 0x0C;
+    s_state.elm_auto = false;
     s_state.auto_protocol = false;
+    s_state.auto_fallback = false;
     s_state.bus = STN_BUS_HS;
     s_state.kind = STN_KIND_ISOTP;
     s_state.bitrate = 50000;
@@ -228,7 +237,9 @@ bool stn_state_apply_elm_protocol(uint8_t protocol) {
   case 5:
     s_state.elm_protocol = protocol;
     s_state.st_protocol = 0;
+    s_state.elm_auto = false;
     s_state.auto_protocol = false;
+    s_state.auto_fallback = false;
     s_state.kind = STN_KIND_LEGACY;
     s_state.bus = STN_BUS_NONE;
     s_state.protocol_open = false;

@@ -198,14 +198,24 @@ static bool push_msg(isotp_result_t *result, uint32_t id, bool extended,
 
 static bool send_fc(can_channel_t channel, uint32_t tx_id, bool extended,
                     bool has_ext, uint8_t ext_addr) {
+  const stn_state_t *state = stn_state();
   uint8_t frame[8] = {0};
   uint8_t len = 0;
   if (has_ext) {
     frame[len++] = ext_addr;
   }
-  frame[len++] = 0x30;
-  frame[len++] = 0x00;
-  frame[len++] = 0x00;
+  if ((state->fc_mode == 1 || state->fc_mode == 2) && state->fc_data_len > 0) {
+    uint8_t copy = state->fc_data_len;
+    if (copy > (uint8_t)(8 - len)) {
+      copy = (uint8_t)(8 - len);
+    }
+    memcpy(frame + len, state->fc_data, copy);
+    len = (uint8_t)(len + copy);
+  } else {
+    frame[len++] = 0x30;
+    frame[len++] = 0x00;
+    frame[len++] = 0x00;
+  }
   return send_frame(channel, tx_id, extended, frame, len);
 }
 
@@ -458,11 +468,16 @@ static void collect(can_channel_t channel, const isotp_opts_t *opts,
         assembling = true;
         if (stn_filter_wants_fc(frame.id, ext, frame.data, frame.len)) {
           uint32_t tx_id;
-          if (!fc_destination(opts->can_id, frame.id, ext, &tx_id)) {
+          bool fc_ext = ext;
+          if (state->fc_mode == 1 && state->fc_header_set) {
+            tx_id = state->fc_header_id;
+            fc_ext = state->fc_header_ext;
+          } else if (!fc_destination(opts->can_id, frame.id, ext, &tx_id)) {
             result->status = ISOTP_DATA_ERROR;
             return;
           }
-          if (!send_fc(channel, tx_id, ext, opts->has_ext_addr, opts->ext_addr)) {
+          if (!send_fc(channel, tx_id, fc_ext, opts->has_ext_addr,
+                       opts->ext_addr)) {
             result->status = can_driver_bus_off(channel) ? ISOTP_BUS_ERROR : ISOTP_BUS_BUSY;
             return;
           }
@@ -560,6 +575,9 @@ void isotp_exchange(const uint8_t *payload, uint16_t payload_len,
   }
   if (state->min_request_gap_ms > 0) {
     vTaskDelay(pdMS_TO_TICKS(state->min_request_gap_ms));
+  }
+  if (opts->no_wait) {
+    return;
   }
   collect(channel, opts, result, interrupted,
           state->kind == STN_KIND_ISOTP &&

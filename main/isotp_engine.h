@@ -41,6 +41,7 @@ typedef struct {
   uint8_t ext_addr;
   uint32_t timeout_ms;
   int max_responses;
+  bool no_wait;
 } isotp_opts_t;
 
 // Serialized exchanges only: the engine has one multi-frame RX assembly buffer.

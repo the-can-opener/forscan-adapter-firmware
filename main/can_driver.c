@@ -248,7 +248,8 @@ bool can_driver_configure(can_channel_t channel, uint32_t bitrate,
   }
   xSemaphoreTake(s_lock, portMAX_DELAY);
   can_bus_t *bus = &s_bus[channel];
-  if (bus->open && bus->bitrate == bitrate && bus->listen_only == listen_only) {
+  if (bus->open && bus->bitrate == bitrate && bus->listen_only == listen_only &&
+      bus->state != TWAI_ERROR_BUS_OFF) {
     xSemaphoreGive(s_lock);
     return true;
   }
