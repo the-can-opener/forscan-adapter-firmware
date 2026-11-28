@@ -1,12 +1,11 @@
 # CANOpener SE OBDLink EX emulator
 
-ESP-IDF firmware for the CANOpener OBD SE that speaks the
-[OBDLink EX](https://www.obdlink.com/products/obdlink-ex/) (STN2232) command
-set to FORScan. Wi-Fi uses the
-[OBDLink MX Wi-Fi](https://www.scantool.net/obdlink-mxwf/) host path: a WPA2
-access point and a command session at `192.168.0.10:35000`. It switches the
-two onboard CAN controllers between Ford HS-CAN and MS-CAN and reassembles
-ISO-TP messages up to 4 KB.
+ESP-IDF firmware for the CANOpener OBD SE. Wired USB uses the
+[OBDLink EX](https://www.obdlink.com/products/obdlink-ex/) (STN2232) protocol.
+Wireless uses the [OBDLink MX Wi-Fi](https://www.scantool.net/obdlink-mxwf/)
+protocol: a WPA2 access point and a command session at `192.168.0.10:35000`.
+It switches the two onboard CAN controllers between Ford HS-CAN and MS-CAN
+and reassembles ISO-TP messages up to 4 KB.
 
 ## Hardware
 
