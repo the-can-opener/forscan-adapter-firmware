@@ -2,10 +2,11 @@ menu "FORScan OBDLink EX adapter"
 
 config FORSCAN_WIFI_ENABLED
     bool "Enable Wi-Fi diagnostic access"
-    default n
+    default y
     help
-        Allows a TCP client on the adapter's WPA2 access point to take
-        control from USB. Set a private passphrase before enabling.
+        Starts a WPA2 access point. A TCP client on that network can take
+        the diagnostic session from USB. FORScan joins the access point,
+        then connects to the address and port below.
 
 if FORSCAN_WIFI_ENABLED
 
@@ -18,10 +19,11 @@ config FORSCAN_WIFI_SSID_PREFIX
 
 config FORSCAN_WIFI_PASSWORD
     string "SoftAP WPA2 passphrase"
-    default ""
+    default "12345678"
     help
-        Set an 8 to 63 byte passphrase. With an invalid passphrase the
-        access point will not start; USB remains available.
+        WPA2 passphrase for every adapter. 8 to 63 bytes. A shorter
+        passphrase keeps the access point from starting; USB remains
+        available. The factory value is 12345678.
 
 config FORSCAN_WIFI_IP
     string "SoftAP IPv4 address"

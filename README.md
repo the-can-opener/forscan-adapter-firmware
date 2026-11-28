@@ -1,9 +1,12 @@
 # CANOpener SE OBDLink EX emulator
 
-ESP-IDF firmware for the CANOpener OBD SE that speaks the OBDLink EX
-(STN2232) command set to FORScan. It switches the two onboard CAN
-controllers between Ford HS-CAN and MS-CAN, reassembles ISO-TP messages up
-to 4 KB, and accepts a host on USB or Wi-Fi.
+ESP-IDF firmware for the CANOpener OBD SE that speaks the
+[OBDLink EX](https://www.obdlink.com/products/obdlink-ex/) (STN2232) command
+set to FORScan. Wi-Fi uses the
+[OBDLink MX Wi-Fi](https://www.scantool.net/obdlink-mxwf/) host path: a WPA2
+access point and a command session at `192.168.0.10:35000`. It switches the
+two onboard CAN controllers between Ford HS-CAN and MS-CAN and reassembles
+ISO-TP messages up to 4 KB.
 
 ## Hardware
 
@@ -47,15 +50,14 @@ idf.py build
 idf.py -p <SERIAL_PORT> flash monitor
 ```
 
-`idf.py menuconfig` changes the voltage reported by `ATRV`. Wi-Fi is off
-until enabled there. It starts only with an 8–63 character WPA2 passphrase;
-an empty or short passphrase leaves USB in control and does not create an
-open network.
+`idf.py menuconfig` changes the voltage reported by `ATRV`. Wi-Fi starts
+as a WPA2 access point. An empty or short passphrase leaves USB in control
+and does not create an open network.
 
 | Setting | Value |
 | --- | --- |
 | SSID | `FORScan-EX-` plus the last two MAC bytes |
-| Passphrase | none until set in menuconfig |
+| Passphrase | `12345678` |
 | Address | `192.168.0.10` |
 | Port | `35000` |
 

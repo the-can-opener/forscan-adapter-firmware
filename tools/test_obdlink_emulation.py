@@ -4,7 +4,7 @@
 USB example:
   python3 tools/test_obdlink_emulation.py --port /dev/cu.usbmodem1101
 
-Wi-Fi example (join the FORScan-EX-xxxx softAP first):
+Wi-Fi example (join FORScan-EX-xxxx, passphrase 12345678, first):
   python3 tools/test_obdlink_emulation.py --host 192.168.0.10 --tcp-port 35000
 
 Without a vehicle the CAN requests are expected to answer NO DATA, CAN ERROR,
