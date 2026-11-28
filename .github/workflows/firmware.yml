@@ -25,7 +25,7 @@ jobs:
         with:
           esp_idf_version: v6.0.1
           target: esp32c5
-          command: idf.py build && idf.py merge-bin -o build/merged-binary.bin -f raw
+          command: idf.py build && idf.py merge-bin -o merged-binary.bin -f raw
 
       - name: Upload build
         uses: actions/upload-artifact@v4
