@@ -264,6 +264,31 @@ bool can_driver_configure(can_channel_t channel, uint32_t bitrate,
   return ok;
 }
 
+bool can_driver_open(can_channel_t channel, uint32_t bitrate) {
+  if (!s_ready || channel >= CAN_CH_COUNT || bitrate < 10000 ||
+      bitrate > 5000000) {
+    return false;
+  }
+  xSemaphoreTake(s_lock, portMAX_DELAY);
+  can_bus_t *bus = &s_bus[channel];
+  if (bus->open && bus->node != NULL && !bus->listen_only &&
+      bus->bitrate == bitrate && bus->state != TWAI_ERROR_BUS_OFF) {
+    xSemaphoreGive(s_lock);
+    return true;
+  }
+  if (bus->open && bus->node != NULL && !bus->listen_only &&
+      bus->bitrate == bitrate && bus->state == TWAI_ERROR_BUS_OFF) {
+    esp_err_t err = twai_node_recover(bus->node);
+    bus->state = TWAI_ERROR_ACTIVE;
+    xSemaphoreGive(s_lock);
+    return err == ESP_OK;
+  }
+  stop_bus(bus);
+  bool ok = start_bus(bus, bitrate, false);
+  xSemaphoreGive(s_lock);
+  return ok;
+}
+
 void can_driver_stop(void) {
   if (!s_ready) {
     return;

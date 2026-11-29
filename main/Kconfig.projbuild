@@ -42,11 +42,12 @@ config FORSCAN_WIFI_PORT
 endif
 
 config FORSCAN_VOLTAGE_MV
-    int "Nominal vehicle voltage reported by ATRV (millivolts)"
+    int "Boot voltage before the first PID 42 reply (millivolts)"
     range 0 65000
     default 12600
     help
-        CANOpener SE has no battery-sense ADC. ATRV and STVR report this value
-        until the host changes it with STVCAL.
+        CANOpener SE has no battery-sense ADC. ATRV and STVR request OBD
+        mode 01 PID 42 on CAN 1 (pins 6 and 14). A reply replaces this value.
+        Three missed replies report 0V. STVCAL with no argument restores this value.
 
 endmenu

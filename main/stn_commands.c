@@ -600,12 +600,145 @@ static void print_pps(void) {
   prompt();
 }
 
+// SAE J1979 mode 01 PID 42. Millivolts are the raw 16-bit value.
+#define OBD_CM_VOLTAGE_PID 0x42
+
+static bool obd_response_id(const can_rx_frame_t *frame, bool extended) {
+  if (frame->rtr || (frame->ide != 0) != extended) {
+    return false;
+  }
+  if (extended) {
+    return (frame->id & 0x1FFFFF00UL) == 0x18DAF100UL;
+  }
+  return frame->id >= 0x7E8 && frame->id <= 0x7EF;
+}
+
+static bool cm_voltage_frame(const can_rx_frame_t *frame, bool extended,
+                             int *mv) {
+  uint8_t pci;
+  uint8_t length;
+  if (frame->len < 5 || !obd_response_id(frame, extended)) {
+    return false;
+  }
+  pci = frame->data[0];
+  if ((pci >> 4) != 0) {
+    return false;
+  }
+  length = pci & 0x0F;
+  if (length < 4 || frame->data[1] != 0x41 ||
+      frame->data[2] != OBD_CM_VOLTAGE_PID) {
+    return false;
+  }
+  *mv = ((int)frame->data[3] << 8) | frame->data[4];
+  return true;
+}
+
+// 1: reading stored in *mv. 0: request was acknowledged, no PID 42 reply.
+// -1: the host started another command. -2: the frame was not sent.
+static int request_cm_voltage(bool extended, int *mv) {
+  stn_state_t *state = stn_state();
+  uint8_t req[8] = {0x02, 0x01, OBD_CM_VOLTAGE_PID, 0, 0, 0, 0, 0};
+  uint32_t tx_id = extended ? 0x18DB33F1UL : 0x7DFUL;
+  uint32_t tx_ms = state->tx_timeout_ms == 0 ? 100 : state->tx_timeout_ms;
+  uint32_t wait_ms = state->timeout_ms == 0 ? 200 : state->timeout_ms;
+  int64_t deadline;
+  bool held = false;
+  if (wait_ms > 400) {
+    wait_ms = 400;
+  }
+  if (transport_rx_pending()) {
+    return -1;
+  }
+  can_driver_flush(CAN_CH_HS);
+  if (!can_driver_transmit(CAN_CH_HS, tx_id, extended, req, 8, tx_ms)) {
+    return -2;
+  }
+  deadline = esp_timer_get_time() + (int64_t)wait_ms * 1000;
+  while (esp_timer_get_time() < deadline) {
+    can_rx_frame_t frame;
+    int64_t left;
+    uint32_t slice;
+    if (transport_rx_pending()) {
+      return -1;
+    }
+    left = deadline - esp_timer_get_time();
+    if (left <= 0) {
+      break;
+    }
+    slice = left >= 20000 ? 20 : (uint32_t)((left + 999) / 1000);
+    if (slice == 0 || !can_driver_receive(CAN_CH_HS, &frame, slice)) {
+      continue;
+    }
+    if (cm_voltage_frame(&frame, extended, mv)) {
+      return 1;
+    }
+    if (!held && obd_response_id(&frame, extended) && frame.len >= 4 &&
+        (frame.data[0] >> 4) == 0 && frame.data[1] == 0x7F &&
+        frame.data[2] == 0x01 && frame.data[3] == 0x78) {
+      held = true;
+      deadline = esp_timer_get_time() + (int64_t)wait_ms * 1000;
+    }
+  }
+  return 0;
+}
+
+#define OBD_VOLTAGE_TRIES 3
+
+static bool s_voltage_from_bus;
+
+// 1: a PID 42 reply updated the stored voltage. 0: all tries missed, stored
+// as 0V. -1: the host sent another command, so the stored voltage is kept.
+static int refresh_voltage(void) {
+  stn_state_t *state = stn_state();
+  uint32_t bitrate = BOARD_CAN0_BITRATE;
+  bool extended = false;
+  int mv = 0;
+  if (state->bus == STN_BUS_HS && state->kind != STN_KIND_LEGACY &&
+      state->bitrate >= 10000) {
+    bitrate = state->bitrate;
+    extended = state->extended_id;
+  }
+  // Pins 6 and 14 stay up beside MS-CAN. Do not reconfigure the other bus.
+  if (!can_driver_open(CAN_CH_HS, bitrate)) {
+    state->voltage_mv = 0;
+    s_voltage_from_bus = false;
+    return 0;
+  }
+  for (int attempt = 0; attempt < OBD_VOLTAGE_TRIES; attempt++) {
+    int status;
+    if (state->min_request_gap_ms > 0) {
+      vTaskDelay(pdMS_TO_TICKS(state->min_request_gap_ms));
+    }
+    status = request_cm_voltage(extended, &mv);
+    if (status == -1) {
+      return -1;
+    }
+    if (status == 1 && mv >= 0 && mv <= 65535) {
+      state->voltage_mv = (uint16_t)mv;
+      s_voltage_from_bus = true;
+      return 1;
+    }
+    // An acknowledged frame that is not PID 42 may be the other CAN ID format.
+    if (status == 0) {
+      extended = !extended;
+    }
+  }
+  state->voltage_mv = 0;
+  s_voltage_from_bus = false;
+  return 0;
+}
+
 static void print_voltage(int decimals) {
   stn_state_t *state = stn_state();
-  int mv = (int)state->voltage_mv + state->voltage_offset_mv;
+  int mv = 0;
+  int result;
   char text[16];
-  if (mv < 0) {
-    mv = 0;
+  result = refresh_voltage();
+  if (result > 0 || (result < 0 && s_voltage_from_bus)) {
+    mv = (int)state->voltage_mv + state->voltage_offset_mv;
+    if (mv < 0) {
+      mv = 0;
+    }
   }
   if (decimals >= 2) {
     snprintf(text, sizeof(text), "%d.%02dV", mv / 1000, (mv % 1000) / 10);

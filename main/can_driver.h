@@ -25,6 +25,9 @@ void can_driver_init(void);
 // channel stops the other one. Bitrate changes recreate the TWAI node.
 bool can_driver_configure(can_channel_t channel, uint32_t bitrate,
                           bool listen_only);
+// Start this controller without stopping the other. An open transmitter at
+// the same bitrate is left alone.
+bool can_driver_open(can_channel_t channel, uint32_t bitrate);
 void can_driver_stop(void);
 
 bool can_driver_transmit(can_channel_t channel, uint32_t id, bool extended,

@@ -21,9 +21,11 @@ amber while idle, green on HS-CAN, cyan on MS-CAN or Wi-Fi, and red after a
 bus error.
 
 The board is CAN only. J1850, ISO 9141, K-Line, and single-wire CAN presets
-are rejected or return `UNABLE TO CONNECT`. There is no battery-voltage ADC,
-so `ATRV` and `STVR` report the nominal voltage from `menuconfig` (12.6 V)
-until `STVCAL` changes it.
+are rejected or return `UNABLE TO CONNECT`. There is no battery-voltage ADC.
+`ATRV` and `STVR` request OBD mode 01 PID `42` on CAN 1 (pins 6 and 14) and
+report that control-module voltage. The request leaves the MS-CAN controller
+running. The request is tried three times. They report `0V` only when all
+three miss. `STVCAL` still adds its offset to a reading that did arrive.
 
 USB is the ESP32-C5 Serial/JTAG CDC port, not an FTDI bridge. In FORScan
 choose connection type **COM** (or **Auto**), 115200 baud, and enable
@@ -49,9 +51,8 @@ idf.py build
 idf.py -p <SERIAL_PORT> flash monitor
 ```
 
-`idf.py menuconfig` changes the voltage reported by `ATRV`. Wi-Fi starts
-as a WPA2 access point. An empty or short passphrase leaves USB in control
-and does not create an open network.
+Wi-Fi starts as a WPA2 access point. An empty or short passphrase leaves USB
+in control and does not create an open network.
 
 | Setting | Value |
 | --- | --- |
