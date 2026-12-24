@@ -21,9 +21,13 @@ amber while idle, green on HS-CAN, cyan on MS-CAN or Wi-Fi, and red after a
 bus error.
 
 The board is CAN only. J1850, ISO 9141, K-Line, and single-wire CAN presets
-are rejected or return `UNABLE TO CONNECT`. There is no battery-voltage ADC,
-so `ATRV` and `STVR` report the nominal voltage from `menuconfig` (12.6 V)
-until `STVCAL` changes it.
+are rejected or return `UNABLE TO CONNECT`. On v0.4Rev.A and later boards, the
+firmware detects the `VBAT_ADC` resistor divider on GPIO 6 (`ADC1_CH5`, 150 kΩ /
+10 kΩ on VDC after the OR-ing diodes) at boot and `ATRV`/`STVR` measure input
+voltage directly (curve defaults and trim macros live in `main/vbat_adc.h`).
+On older boards where GPIO 6 is unpopulated, `ATRV` and `STVR` report the
+nominal voltage from `menuconfig` (12.6 V) until `STVCAL` changes it.
+`STVCAL` still adds its offset to whichever reading was taken.
 
 USB is the ESP32-C5 Serial/JTAG CDC port, not an FTDI bridge. In FORScan
 choose connection type **COM** (or **Auto**), 115200 baud, and enable
