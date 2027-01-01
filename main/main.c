@@ -5,6 +5,7 @@
 #include "stn_filter.h"
 #include "stn_state.h"
 #include "transport.h"
+#include "vbat_adc.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -19,6 +20,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(err);
 
   status_led_start();
+  vbat_adc_init();
   can_driver_init();
   stn_state_init();
   stn_filter_reset();

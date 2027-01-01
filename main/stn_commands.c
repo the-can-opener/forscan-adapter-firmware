@@ -16,6 +16,7 @@
 #include "stn_filter.h"
 #include "stn_state.h"
 #include "transport.h"
+#include "vbat_adc.h"
 
 #define CMD_MAX (2 * STN_MAX_PAYLOAD + 128)
 #define STN_LINE_MAX (3 * STN_MAX_PAYLOAD + 10)
@@ -602,10 +603,22 @@ static void print_pps(void) {
 
 static void print_voltage(int decimals) {
   stn_state_t *state = stn_state();
-  int mv = (int)state->voltage_mv + state->voltage_offset_mv;
+  int mv = 0;
   char text[16];
-  if (mv < 0) {
-    mv = 0;
+  if (vbat_adc_present()) {
+    int adc_mv = 0;
+    if (vbat_adc_read_mv(&adc_mv)) {
+      state->voltage_mv = (uint16_t)adc_mv;
+      mv = adc_mv + state->voltage_offset_mv;
+      if (mv < 0) {
+        mv = 0;
+      }
+    }
+  } else {
+    mv = (int)state->voltage_mv + state->voltage_offset_mv;
+    if (mv < 0) {
+      mv = 0;
+    }
   }
   if (decimals >= 2) {
     snprintf(text, sizeof(text), "%d.%02dV", mv / 1000, (mv % 1000) / 10);

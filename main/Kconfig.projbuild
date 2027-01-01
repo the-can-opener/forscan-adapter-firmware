@@ -46,7 +46,9 @@ config FORSCAN_VOLTAGE_MV
     range 0 65000
     default 12600
     help
-        CANOpener SE has no battery-sense ADC. ATRV and STVR report this value
+        Used on boards without the v0.4 battery-sense ADC divider on GPIO 6.
+        Boards with the divider measure VDC directly via ADC1_CH5 (adding the
+        OR-ing diode drop). On older boards, ATRV and STVR report this value
         until the host changes it with STVCAL.
 
 endmenu
